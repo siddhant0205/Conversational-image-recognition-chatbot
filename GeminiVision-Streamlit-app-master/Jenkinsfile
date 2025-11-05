@@ -1,0 +1,91 @@
+pipeline {
+    agent any
+
+    environment {
+        // Docker image name (edit as needed)
+        IMAGE_NAME = "siddhantbirhade/geminivision-app"
+        // Python version
+        PYTHON = "python3"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                echo "📥 Checking out code..."
+                checkout scm
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                echo "📦 Installing Python dependencies..."
+                sh '''
+                ${PYTHON} -m venv venv
+                . venv/bin/activate
+                pip install --upgrade pip
+                pip install -r requirements.txt
+                '''
+            }
+        }
+
+        stage('Code Quality Check') {
+            steps {
+                echo "🔍 Running lint checks..."
+                sh '''
+                . venv/bin/activate
+                pip install flake8
+                flake8 app.py || true
+                '''
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                echo "🐳 Building Docker image..."
+                sh '''
+                docker build -t $IMAGE_NAME:latest .
+                '''
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            when {
+                expression { return env.DOCKERHUB_USER && env.DOCKERHUB_PASS }
+            }
+            steps {
+                echo "🚀 Pushing Docker image to Docker Hub..."
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials', usernameVariable: 'DOCKERHUB_USER', passwordVariable: 'DOCKERHUB_PASS')]) {
+                    sh '''
+                    echo "$DOCKERHUB_PASS" | docker login -u "$DOCKERHUB_USER" --password-stdin
+                    docker push $IMAGE_NAME:latest
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            when {
+                expression { return fileExists('Dockerfile') }
+            }
+            steps {
+                echo "🚀 Deploying container..."
+                sh '''
+                docker run -d -p 8501:8501 $IMAGE_NAME:latest
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "🧹 Cleaning workspace..."
+            sh 'docker system prune -f || true'
+        }
+        success {
+            echo "✅ Pipeline completed successfully!"
+        }
+        failure {
+            echo "❌ Pipeline failed!"
+        }
+    }
+}
